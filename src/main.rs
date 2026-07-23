@@ -1,32 +1,60 @@
 mod cli;
 
 use armada_lib::{
-    ArmadaClient, Backend, FakeBackend,
+    ArmadaClient, ArmadaErr, Backend, FakeBackend,
     state::{CpuState, FanState, GpuState, SystemStatus},
 };
 use clap::Parser;
 use cli::{Cli, Commands, OutputTypes, StatusSelection};
 
+use crate::cli::Setting;
+
 fn main() {
     let cli = Cli::parse();
 
     let backend = FakeBackend::new();
+    let armada_client = ArmadaClient::with_backend(backend);
 
     // CLI Subcommands
     match cli.command() {
         Some(Commands::Status { output, selection }) => {
-            let system_status = smol::block_on(poll_armada_status(backend));
+            let system_status = smol::block_on(poll_armada_status(&armada_client));
             print_stats(&system_status, selection, output)
         }
-        Some(Commands::Set { setting: _ }) => {}
-        Some(Commands::Suspend) => {}
-        Some(Commands::Resume) => {}
+        Some(Commands::Set { setting }) => {
+            smol::block_on(set_armada_setting(&armada_client, &setting))
+        }
+        Some(Commands::Suspend) => smol::block_on(suspend(&armada_client)),
+        Some(Commands::Resume) => smol::block_on(resume(&armada_client)),
         None => {}
     }
 }
 
-async fn poll_armada_status(backend: impl Backend) -> SystemStatus {
-    let armada_client = ArmadaClient::with_backend(backend);
+async fn resume<B: Backend>(armada_client: &ArmadaClient<B>) {
+    match armada_client.resume().await {
+        Ok(resume) => {
+            println!("System Resuming");
+            resume
+        }
+        Err(err) => panic!("Error Resuming! {err}"),
+    }
+}
+
+async fn suspend<B: Backend>(armada_client: &ArmadaClient<B>) {
+    match armada_client.suspend().await {
+        Ok(suspend) => {
+            println!("System Suspended");
+            suspend
+        }
+        Err(err) => panic!("Suspend Error: {err}"),
+    }
+}
+
+async fn set_armada_setting<B: Backend>(armada_client: &ArmadaClient<B>, setting: &Setting) {
+    todo!()
+}
+
+async fn poll_armada_status<B: Backend>(armada_client: &ArmadaClient<B>) -> SystemStatus {
     match armada_client.status().await {
         Ok(status) => status,
         Err(err) => panic!("Error fetching Status: {err}"),
