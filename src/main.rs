@@ -1,96 +1,11 @@
+mod cli;
+
 use armada_lib::{
     ArmadaClient, Backend, FakeBackend,
     state::{CpuState, FanState, GpuState, SystemStatus},
 };
-use clap::{Args, Parser, Subcommand, ValueEnum};
-
-// Clap
-#[derive(Parser, Debug)]
-#[command(version, about, long_about = None)]
-struct Cli {
-    /// Turn debugging information on
-    #[arg(short, long, action = clap::ArgAction::Count)]
-    debug: u8,
-
-    #[command(subcommand)]
-    command: Option<Commands>,
-}
-
-#[derive(Subcommand, Debug)]
-enum Commands {
-    Status {
-        #[arg(long, short, value_enum, default_value_t = OutputTypes::Human)]
-        output: OutputTypes,
-
-        #[command(flatten)]
-        selection: StatusSelection,
-    },
-    Set {
-        #[command(subcommand)]
-        setting: Setting,
-    },
-    Suspend,
-    Resume,
-}
-
-#[derive(Debug, Clone, Subcommand)]
-enum Setting {
-    Profile { profile: ProfileArg },
-}
-
-#[derive(Debug, Clone, ValueEnum)]
-enum ProfileArg {
-    Eco,
-    Balanced,
-    Performance,
-}
-
-#[derive(Subcommand, Debug, Clone, Copy, ValueEnum)]
-enum OutputTypes {
-    Human,
-    Plain,
-}
-
-#[derive(Debug, Args, Clone, Copy)]
-struct StatusSelection {
-    /// Show system stats
-    #[arg(long)]
-    system: bool,
-
-    /// Show CPU stats
-    #[arg(long)]
-    cpu: bool,
-
-    /// Show GPU stats
-    #[arg(long)]
-    gpu: bool,
-
-    /// Show fan stats
-    #[arg(long)]
-    fan: bool,
-}
-
-impl StatusSelection {
-    fn none_selected(&self) -> bool {
-        !self.cpu && !self.gpu && !self.fan
-    }
-
-    fn show_system(&self) -> bool {
-        self.system
-    }
-
-    fn show_cpu(&self) -> bool {
-        self.cpu
-    }
-
-    fn show_gpu(&self) -> bool {
-        self.gpu
-    }
-
-    fn show_fan(&self) -> bool {
-        self.fan
-    }
-}
+use clap::Parser;
+use cli::{Cli, Commands, OutputTypes, StatusSelection};
 
 fn main() {
     let cli = Cli::parse();
@@ -98,12 +13,12 @@ fn main() {
     let backend = FakeBackend::new();
 
     // CLI Subcommands
-    match &cli.command {
+    match cli.command() {
         Some(Commands::Status { output, selection }) => {
             let system_status = smol::block_on(poll_armada_status(backend));
             print_stats(&system_status, selection, output)
         }
-        Some(Commands::Set { setting }) => {}
+        Some(Commands::Set { setting: _ }) => {}
         Some(Commands::Suspend) => {}
         Some(Commands::Resume) => {}
         None => {}
