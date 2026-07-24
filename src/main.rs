@@ -1,13 +1,14 @@
 mod cli;
 
-use std::process::ExitCode;
-
 use armada_lib::{
-    ArmadaClient, ArmadaErr, Backend, FakeBackend,
-    state::{CpuState, FanState, GpuState, PowerProfile, SystemStatus},
+    ArmadaClient, ArmadaErr,
+    backend::{CompositeBackend, PowerBackend},
+    fake_backend::{FakeLightingBackend, FakePowerBackend},
+    state::{CpuState, FanState, GpuState, PowerProfile, PowerStatus},
 };
 use clap::Parser;
 use cli::{Cli, Commands, OutputTypes, StatusSelection};
+use std::process::ExitCode;
 
 use crate::cli::{ProfileArg, Setting};
 
@@ -24,8 +25,10 @@ fn main() -> ExitCode {
 async fn run() -> Result<(), ArmadaErr> {
     let cli = Cli::parse();
 
-    let backend = FakeBackend::new(); //TODO: Change to real backend
-    let armada_client = ArmadaClient::with_backend(backend);
+    let power_backend = FakePowerBackend::new(); //TODO: Change to real backend
+    let lighting_backend = FakeLightingBackend::new();
+    let backend = CompositeBackend::new(power_backend, lighting_backend);
+    let armada_client = ArmadaClient::new(backend);
 
     // CLI Subcommands
     match cli.command() {
@@ -40,19 +43,19 @@ async fn run() -> Result<(), ArmadaErr> {
     }
 }
 
-async fn resume<B: Backend>(armada_client: &ArmadaClient<B>) -> Result<(), ArmadaErr> {
+async fn resume<B: PowerBackend>(armada_client: &ArmadaClient<B>) -> Result<(), ArmadaErr> {
     armada_client.resume().await?;
     println!("System Resumed");
     Ok(())
 }
 
-async fn suspend<B: Backend>(armada_client: &ArmadaClient<B>) -> Result<(), ArmadaErr> {
+async fn suspend<B: PowerBackend>(armada_client: &ArmadaClient<B>) -> Result<(), ArmadaErr> {
     armada_client.suspend().await?;
     println!("System Suspended");
     Ok(())
 }
 
-async fn set_armada_setting<B: Backend>(
+async fn set_armada_setting<B: PowerBackend>(
     armada_client: &ArmadaClient<B>,
     setting: &Setting,
 ) -> Result<(), ArmadaErr> {
@@ -63,18 +66,18 @@ async fn set_armada_setting<B: Backend>(
                 ProfileArg::Balanced => PowerProfile::Balanced,
                 ProfileArg::Performance => PowerProfile::Performance,
             };
-            armada_client.set_power_profile(profile_arg).await
+            armada_client.set_profile(profile_arg).await
         }
     }
 }
 
-async fn poll_armada_status<B: Backend>(
+async fn poll_armada_status<B: PowerBackend>(
     armada_client: &ArmadaClient<B>,
-) -> Result<SystemStatus, ArmadaErr> {
-    armada_client.status().await
+) -> Result<PowerStatus, ArmadaErr> {
+    armada_client.power_state().await
 }
 
-fn print_stats(status: &SystemStatus, selection: &StatusSelection, output_type: &OutputTypes) {
+fn print_stats(status: &PowerStatus, selection: &StatusSelection, output_type: &OutputTypes) {
     if selection.none_selected() {
         print_all(status, output_type);
     }
@@ -96,14 +99,14 @@ fn print_stats(status: &SystemStatus, selection: &StatusSelection, output_type: 
     }
 }
 
-fn print_all(status: &SystemStatus, output_type: &OutputTypes) {
+fn print_all(status: &PowerStatus, output_type: &OutputTypes) {
     print_system(status, output_type);
     print_cpu(status.cpu(), output_type);
     print_gpu(status.gpu(), output_type);
     print_fan(status.fan(), output_type);
 }
 
-fn print_system(status: &SystemStatus, output_type: &OutputTypes) {
+fn print_system(status: &PowerStatus, output_type: &OutputTypes) {
     match output_type {
         OutputTypes::Human => {
             println!("System");
