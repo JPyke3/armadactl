@@ -1,64 +1,77 @@
 mod cli;
 
+use std::process::ExitCode;
+
 use armada_lib::{
     ArmadaClient, ArmadaErr, Backend, FakeBackend,
-    state::{CpuState, FanState, GpuState, SystemStatus},
+    state::{CpuState, FanState, GpuState, PowerProfile, SystemStatus},
 };
 use clap::Parser;
 use cli::{Cli, Commands, OutputTypes, StatusSelection};
 
-use crate::cli::Setting;
+use crate::cli::{ProfileArg, Setting};
 
-fn main() {
+fn main() -> ExitCode {
+    match smol::block_on(run()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("armadactl: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run() -> Result<(), ArmadaErr> {
     let cli = Cli::parse();
 
-    let backend = FakeBackend::new();
+    let backend = FakeBackend::new(); //TODO: Change to real backend
     let armada_client = ArmadaClient::with_backend(backend);
 
     // CLI Subcommands
     match cli.command() {
         Some(Commands::Status { output, selection }) => {
-            let system_status = smol::block_on(poll_armada_status(&armada_client));
-            print_stats(&system_status, selection, output)
+            let system_status = poll_armada_status(&armada_client).await?;
+            Ok(print_stats(&system_status, selection, output))
         }
-        Some(Commands::Set { setting }) => {
-            smol::block_on(set_armada_setting(&armada_client, &setting))
-        }
-        Some(Commands::Suspend) => smol::block_on(suspend(&armada_client)),
-        Some(Commands::Resume) => smol::block_on(resume(&armada_client)),
-        None => {}
+        Some(Commands::Set { setting }) => set_armada_setting(&armada_client, &setting).await,
+        Some(Commands::Suspend) => suspend(&armada_client).await,
+        Some(Commands::Resume) => resume(&armada_client).await,
+        None => Ok(()),
     }
 }
 
-async fn resume<B: Backend>(armada_client: &ArmadaClient<B>) {
-    match armada_client.resume().await {
-        Ok(resume) => {
-            println!("System Resuming");
-            resume
+async fn resume<B: Backend>(armada_client: &ArmadaClient<B>) -> Result<(), ArmadaErr> {
+    armada_client.resume().await?;
+    println!("System Resumed");
+    Ok(())
+}
+
+async fn suspend<B: Backend>(armada_client: &ArmadaClient<B>) -> Result<(), ArmadaErr> {
+    armada_client.suspend().await?;
+    println!("System Suspended");
+    Ok(())
+}
+
+async fn set_armada_setting<B: Backend>(
+    armada_client: &ArmadaClient<B>,
+    setting: &Setting,
+) -> Result<(), ArmadaErr> {
+    match setting {
+        Setting::Profile { profile } => {
+            let profile_arg = match profile {
+                ProfileArg::Eco => PowerProfile::Eco,
+                ProfileArg::Balanced => PowerProfile::Balanced,
+                ProfileArg::Performance => PowerProfile::Performance,
+            };
+            armada_client.set_power_profile(profile_arg).await
         }
-        Err(err) => panic!("Error Resuming! {err}"),
     }
 }
 
-async fn suspend<B: Backend>(armada_client: &ArmadaClient<B>) {
-    match armada_client.suspend().await {
-        Ok(suspend) => {
-            println!("System Suspended");
-            suspend
-        }
-        Err(err) => panic!("Suspend Error: {err}"),
-    }
-}
-
-async fn set_armada_setting<B: Backend>(armada_client: &ArmadaClient<B>, setting: &Setting) {
-    todo!()
-}
-
-async fn poll_armada_status<B: Backend>(armada_client: &ArmadaClient<B>) -> SystemStatus {
-    match armada_client.status().await {
-        Ok(status) => status,
-        Err(err) => panic!("Error fetching Status: {err}"),
-    }
+async fn poll_armada_status<B: Backend>(
+    armada_client: &ArmadaClient<B>,
+) -> Result<SystemStatus, ArmadaErr> {
+    armada_client.status().await
 }
 
 fn print_stats(status: &SystemStatus, selection: &StatusSelection, output_type: &OutputTypes) {
